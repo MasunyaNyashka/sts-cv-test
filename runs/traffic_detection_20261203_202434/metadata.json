@@ -1,0 +1,40 @@
+{
+    "experiment": "traffic_detection_20261203_202434",
+    "timestamp": "20261203_202434",
+    "ultralytics_version": "8.4.226",
+    "pytorch_version": "2.15.0+cpu",
+    "python_version": "3.13.13 (tags/v3.13.13:01104ce, Apr  7 2026, 19:25:48) [MSC v.1944 64 bit (AMD64)]",
+    "dataset_path": "F:\\-Projects\\Python\\sts-cv-test\\data\\processed\\dataset.yaml",
+    "dataset_sha256": "187cf5d9d8a66b62ab42025be74cc11443e8b10f30fe810a4378ede812044ce3",
+    "model": "yolo11n.pt",
+    "device": "cpu",
+    "seed": 42,
+    "config": {
+        "experiment": {
+            "name": "traffic_detection",
+            "seed": 42
+        },
+        "model": {
+            "weights": "yolo11n.pt"
+        },
+        "training": {
+            "epochs": 5,
+            "imgsz": 640,
+            "batch": 8,
+            "device": "auto",
+            "workers": 2,
+            "patience": 10,
+            "save_period": -1
+        },
+        "validation": {
+            "split": "val",
+            "conf": 0.25,
+            "plots": true
+        },
+        "prediction": {
+            "split": "val",
+            "samples": 12,
+            "conf": 0.25
+        }
+    }
+}
