@@ -360,22 +360,6 @@ def main():
         prediction_split = config["prediction"].get("split", "val")
         prediction_source = dataset_root / dataset[prediction_split]
 
-        prediction_images = sorted(
-            p for p in prediction_source.iterdir()
-            if p.suffix.lower() in {
-                ".jpg", ".jpeg", ".png", ".bmp", ".webp"
-            }
-        )
-
-        sample_count = int(
-            config["prediction"].get("samples", 12)
-        )
-
-        prediction_images = random.Random(seed).sample(
-            prediction_images,
-            min(sample_count, len(prediction_images))
-        )
-
         print("\nСохраняем примеры предсказаний...")
 
         best_model.predict(
