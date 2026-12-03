@@ -1,18 +1,21 @@
-
 from pathlib import Path
-from PIL import Image
 import argparse
-import random
 import shutil
-import yaml
+
+from src.validate_labels import validate_dataset
+from src.dataset_report import create_report
+from src.dataset_samples import create_samples
+from src.utils import split_dataset, save_dataset
+
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
-
-
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="Validate and prepare YOLO dataset"
+    )
+
     parser.add_argument(
         "--input",
         type=Path,
@@ -33,219 +36,83 @@ def main():
         default=42,
         help="Random seed"
     )
-    args = parser.parse_args()
 
-    source = Path(args.input)
-    output = Path(args.output)
-
-    images_dir = source / "images"
-    labels_dir = source / "labels"
-    classes_file = source / "classes.txt"
-
-    errors = []
-    stats = {
-        "images": 0,
-        "broken_images": 0,
-        "labels": 0,
-        "missing_labels": 0,
-        "invalid_boxes": 0,
-        "invalid_classes": 0,
-    }
-
-    # Проверка classes.txt
-    if not classes_file.exists():
-        errors.append("Отсутствует classes.txt")
-        classes = []
-    else:
-        classes = [
-            line.strip()
-            for line in classes_file.read_text(encoding="utf-8-sig").splitlines()
-            if line.strip()
-        ]
-
-        if not classes:
-            errors.append("Список классов пуст")
-
-    # Проверка папок
-    if not images_dir.exists():
-        errors.append("Отсутствует папка images")
-
-    if not labels_dir.exists():
-        errors.append("Отсутствует папка labels")
-
-    if errors:
-        print("\nОШИБКИ:")
-        for error in errors:
-            print("-", error)
-        return
-
-    images = sorted(
-        p for p in images_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=12,
+        help="Number of annotated sample images"
     )
 
-    stats["images"] = len(images)
+    args = parser.parse_args()
 
-    if not images:
-        errors.append("Изображения не найдены")
+    source = args.input
+    output = args.output
 
-    image_names = {p.stem for p in images}
+    labels_dir = source / "labels"
 
-    # Проверка каждого изображения и его разметки
-    for image_path in images:
-        try:
-            with Image.open(image_path) as img:
-                img.verify()
+    report_path = PROJECT_ROOT / "reports" / "dataset_report.md"
+    samples_dir = PROJECT_ROOT / "reports" / "samples"
 
-            with Image.open(image_path) as img:
-                width, height = img.size
+    # Убираем примеры предыдущего запуска
+    if samples_dir.exists():
+        shutil.rmtree(samples_dir)
 
-        except Exception:
-            stats["broken_images"] += 1
-            errors.append(f"Битое изображение: {image_path.name}")
-            continue
+    # Проверка датасета
+    print("\nПроверка датасета...\n")
 
-        label_path = labels_dir / f"{image_path.stem}.txt"
+    result = validate_dataset(source)
 
-        if not label_path.exists():
-            stats["missing_labels"] += 1
-            errors.append(f"Нет разметки: {image_path.name}")
-            continue
+    # Если ошибки есть, то сохраняем отчёт и останавливаемся
+    if result["errors"]:
+        report = create_report(result, report_path)
 
-        stats["labels"] += 1
+        print(report)
+        print(f"\nОтчёт сохранён: {report_path}")
 
-        try:
-            lines = label_path.read_text(encoding="utf-8-sig").splitlines()
-        except Exception:
-            errors.append(f"Не удалось прочитать разметку: {label_path.name}")
-            continue
+        print("\nПРОВЕРКА НЕ ПРОЙДЕНА.")
+        print("Датасет не будет разделён.")
 
-        if not any(line.strip() for line in lines):
-            errors.append(f"Пустая разметка: {label_path.name}")
-            continue
-
-        for line_number, line in enumerate(lines, start=1):
-            if not line.strip():
-                continue
-
-            parts = line.split()
-
-            if len(parts) != 5:
-                errors.append(
-                    f"Некорректный формат: {label_path.name}, строка {line_number}"
-                )
-                continue
-
-            try:
-                class_id = int(parts[0])
-                cx, cy, w, h = map(float, parts[1:])
-            except ValueError:
-                errors.append(
-                    f"Некорректные значения: {label_path.name}, строка {line_number}"
-                )
-                continue
-
-            if class_id < 0 or class_id >= len(classes):
-                stats["invalid_classes"] += 1
-                errors.append(
-                    f"Неизвестный класс {class_id}: {label_path.name}, строка {line_number}"
-                )
-                continue
-
-            if not all(map(lambda x: x == x and abs(x) != float("inf"),
-                           [cx, cy, w, h])):
-                errors.append(
-                    f"Некорректные координаты: {label_path.name}, строка {line_number}"
-                )
-                continue
-
-            if w <= 0 or h <= 0:
-                errors.append(
-                    f"Нулевая или отрицательная рамка: {label_path.name}, строка {line_number}"
-                )
-                continue
-
-            x1 = cx - w / 2
-            y1 = cy - h / 2
-            x2 = cx + w / 2
-            y2 = cy + h / 2
-
-            if x1 < 0 or y1 < 0 or x2 > 1 or y2 > 1:
-                stats["invalid_boxes"] += 1
-                errors.append(
-                    f"BBox выходит за границы: {label_path.name}, строка {line_number}"
-                )
-
-    # Проверка лишних TXT без соответствующих изображений
-    for label_path in labels_dir.glob("*.txt"):
-        if label_path.stem not in image_names:
-            errors.append(f"Разметка без изображения: {label_path.name}")
-
-    # Статистика
-    print(f"Всего изображений:       {stats['images']}")
-    print(f"Проверено разметок:       {stats['labels']}")
-    print(f"Битых изображений:        {stats['broken_images']}")
-    print(f"Отсутствует разметка:     {stats['missing_labels']}")
-    print(f"Неизвестных классов:      {stats['invalid_classes']}")
-    print(f"BBox за границами:        {stats['invalid_boxes']}")
-    print(f"Всего ошибок:             {len(errors)}")
-
-    if errors:
-        print("\nПРОВЕРКА НЕ ПРОЙДЕНА. Датасет не будет разделён.")
-        for error in errors:
-            print("-", error)
         return
 
-    print("\nПроверка пройдена. Разделяем датасет...")
+    # Разделение датасета
+    print("\nПроверка пройдена. Разделяем датасет...\n")
 
-    # Разделение 70/20/10
-    random.seed(args.seed)
-    random.shuffle(images)
+    splits = split_dataset(
+        result["images"],
+        seed=args.seed
+    )
 
-    total = len(images)
-    train_end = int(total * 0.7)
-    val_end = train_end + int(total * 0.2)
+    # Сохранение датасета
+    save_dataset(
+        splits=splits,
+        output=output,
+        labels_dir=labels_dir,
+        classes=result["classes"]
+    )
 
-    splits = {
-        "train": images[:train_end],
-        "val": images[train_end:val_end],
-        "test": images[val_end:],
-    }
+    # Создание визуальных примеров
+    samples_count = create_samples(
+        dataset_dir=output,
+        samples_dir=samples_dir,
+        classes=result["classes"],
+        count=args.samples,
+        seed=args.seed
+    )
 
-    # Создание выходных папок
-    if output.exists():
-        shutil.rmtree(output)
+    # Формирование отчёта
+    report = create_report(
+        result,
+        report_path,
+        splits=splits
+    )
 
-    for split_name, split_images in splits.items():
-        out_images = output / split_name / "images"
-        out_labels = output / split_name / "labels"
-
-        out_images.mkdir(parents=True, exist_ok=True)
-        out_labels.mkdir(parents=True, exist_ok=True)
-
-        for image_path in split_images:
-            shutil.copy2(image_path, out_images / image_path.name)
-            shutil.copy2(
-                labels_dir / f"{image_path.stem}.txt",
-                out_labels / f"{image_path.stem}.txt"
-            )
-
-    # Создание dataset.yaml
-    data = {
-        "path": str(output.resolve()),
-        "train": "train/images",
-        "val": "val/images",
-        "test": "test/images",
-        "names": {i: name for i, name in enumerate(classes)},
-    }
-
-    with (output / "dataset.yaml").open("w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
-
-    for name, split_images in splits.items():
-        print(f"{name}: {len(split_images)} изображений")
+    print(report)
 
     print(f"\nДатасет сохранён: {output.resolve()}")
+    print(f"Примеры сохранены: {samples_dir}")
+    print(f"Создано примеров: {samples_count}")
+    print(f"Отчёт сохранён: {report_path}")
 
 
 if __name__ == "__main__":
