@@ -1,0 +1,25 @@
+experiment:
+  name: traffic_detection
+  seed: 42
+
+model:
+  weights: yolo11n.pt
+
+training:
+  epochs: 5
+  imgsz: 640
+  batch: 8
+  device: auto
+  workers: 2
+  patience: 10
+  save_period: -1
+
+validation:
+  split: val
+  conf: 0.25
+  plots: true
+
+prediction:
+  split: val
+  samples: 12
+  conf: 0.25
